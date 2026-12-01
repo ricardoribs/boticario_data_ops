@@ -1,141 +1,148 @@
-# 💄 Beauty Retail Lakehouse: End-to-End Data Engineering
+# Beauty Retail Data Lakehouse
 
-![Status](https://img.shields.io/badge/Status-Completed-success?style=for-the-badge)
-![Airflow](https://img.shields.io/badge/Orchestration-Apache%20Airflow-blue?style=for-the-badge&logo=apacheairflow)
-![dbt](https://img.shields.io/badge/Transformation-dbt%20Core-orange?style=for-the-badge&logo=dbt)
-![Docker](https://img.shields.io/badge/Infrastructure-Docker-2496ED?style=for-the-badge&logo=docker)
-![Postgres](https://img.shields.io/badge/Warehouse-PostgreSQL-336791?style=for-the-badge&logo=postgresql)
+An end-to-end data engineering demonstration for retail order analytics, built with Apache Airflow, MinIO, PostgreSQL, and dbt Core.
 
-> **Business Case:** Construção de uma arquitetura de dados escalável para monitoramento de KPIs logísticos e classificação de vendas em um e-commerce de beleza.
+This is an independent portfolio project inspired by beauty retail operations. It is not affiliated with or endorsed by Grupo Boticário.
 
----
+## Executive Summary
 
-## 📋 Sobre o Projeto
+The project orchestrates a compact ELT workflow that creates a fixed set of seven sample orders, stores the raw CSV in MinIO, loads the records into PostgreSQL, and builds an analytical table with dbt.
 
-Este projeto simula um desafio real de engenharia de dados no varejo (inspirado no cenário do **Grupo Boticário**). O objetivo foi sair de scripts manuais e construir uma **Modern Data Stack** completa, containerizada e automatizada.
+The resulting model adds an order value category and a logistics issue flag. The repository demonstrates local orchestration and data modeling; it does not connect to live retail systems, external APIs, or a production data lake.
 
-O pipeline resolve o problema de **descentralização de dados**, ingerindo transações brutas, armazenando-as em um Data Lake e transformando-as em tabelas analíticas confiáveis para o time de negócios acompanhar **atrasos de entrega** e **ticket médio por cliente**.
-
----
-
-## 🏗️ Arquitetura (Lakehouse)
-
-A solução segue a arquitetura de **Medalhão (Bronze, Silver, Gold)**, garantindo rastreabilidade e qualidade do dado.
+## Architecture
 
 ```mermaid
-graph LR
-
-    subgraph Ingestao
-        A["Gerador de Vendas\n(Python Script)"] -->|Raw CSV| B["MinIO\n(Data Lake)"]
-    end
-
-    subgraph Warehousing
-        B -->|Copy| C["PostgreSQL\nCamada Bronze"]
-    end
-
-    subgraph Transformacao
-        C -->|dbt run| D["dbt Core"]
-        D -->|SQL + Testes| E["PostgreSQL\nCamada Gold"]
-    end
-
-    style A fill:#f9f,stroke:#333
-    style B fill:#add8e6,stroke:#333
-    style D fill:#ff4500,color:white,stroke:#333
-    style E fill:#90ee90,stroke:#333
+flowchart LR
+    A[Airflow DAG] --> B[Generate 7 sample orders]
+    B --> C[CSV file]
+    C --> D[(MinIO landing-zone bucket)]
+    D --> E[(PostgreSQL vendas_bronze table)]
+    E --> F[dbt transformation]
+    F --> G[(PostgreSQL vendas_analiticas table)]
 ```
 
-## 🛠️ Decisões Técnicas (Tech Stack)
+Airflow runs the tasks in this order:
 
-| **Componente**     | **Tecnologia** | **Por que escolhi?**                                                                     |
-| ------------------ | -------------- | ---------------------------------------------------------------------------------------- |
-| **Orquestração**   | Apache Airflow | Gerencia dependências complexas, retries automáticos e versionamento via DAGs em Python. |
-| **Data Lake**      | MinIO          | Simula S3 localmente e mantém o armazenamento desacoplado e barato.                      |
-| **Transformação**  | dbt Core       | Traz modularidade, testes e boas práticas de engenharia para SQL.                        |
-| **Infraestrutura** | Docker Compose | Ambiente 100% reprodutível, seguindo IaC.                                                |
-| **Warehouse**      | PostgreSQL     | Banco robusto e ideal para camadas analíticas.                                           |
+1. `gerar_dados` creates the sample order data and writes `/tmp/vendas_perfumaria.csv`.
+2. `upload_minio` uploads the CSV to the `landing-zone` bucket as `vendas_perfumaria.csv`.
+3. `ingestao_postgres` reads the object from MinIO and replaces the `vendas_bronze` table in PostgreSQL.
+4. `transformacao_dbt` runs the dbt project and materializes the `vendas_analiticas` model as a table.
 
+The DAG ID is `03_pipeline_boticario_final`. It has no schedule and is created in a paused state by the current Compose configuration, so it must be unpaused and triggered in Airflow.
 
-## ⚙️ O Pipeline Detalhado
-O fluxo é controlado pela DAG 03_pipeline_boticario_final, que executa as seguintes etapas sequenciais:
+## Analytical Rules
 
-1. Extract (Python): Simulação de geração de dados transacionais com variação de cenários (pedidos cancelados, atrasados, etc).
+The dbt model in `dags/transformacao_dbt/models/vendas_analiticas.sql` applies two rules:
 
-2. Load to Lake (MinIO): O arquivo é persistido no bucket landing-zone. Isso garante que, se o banco cair, o dado bruto está salvo (Disaster Recovery).
+- `classe_pedido`: orders above 200 are `Premium`; orders above 150 are `Padrão`; all remaining orders are `Básico`.
+- `teve_problema`: set to `true` when `status_entrega` is `Atrasado` or `Cancelado`; otherwise `false`.
 
-3. Load to DW (Postgres): Carregamento da tabela vendas_bronze (Raw).
+The current sample has seven fixed orders in the `Perfumaria` category. It is illustrative data, not a representative retail dataset.
 
-4. Transform (dbt): * Limpeza de tipos de dados.
+## Technology Stack
 
- • Criação da regra de negócio classe_pedido (Premium/Padrão).
+- Apache Airflow 2.9.1 for workflow orchestration
+- MinIO for S3-compatible object storage
+- PostgreSQL 13 for the raw and analytical tables
+- dbt Core 1.7.10 with the PostgreSQL adapter
+- Python and pandas for sample data generation and ingestion
+- Docker Compose for the local environment
 
- • Criação da flag teve_problema para monitoramento de SLA logístico.
+## Repository Structure
 
-## 📸 Evidências
-
-1. Orquestração com Sucesso (Airflow)
-O pipeline completo rodando sem intervenção manual.
-
-![Fluxo Airflow](https://github.com/ricardoribs/boticario_data_ops/blob/main/airflow_graph.png.PNG)
-
-2. Modelo de Dados Final (Analítico)
-A tabela final pronta para ser consumida por ferramentas de BI (Power BI/Metabase).
-
-![Terminal SQL](https://github.com/ricardoribs/boticario_data_ops/blob/main/resultado_final.png.PNG)
-
-## 📂 Estrutura do Repositório
-
-<div style="font-size: 20px;">
-
-📂 Estrutura do Repositório  
-<pre>
+```text
 boticario_data_ops/
-├── dags/
-│   ├── transformacao_dbt/
-│   │   ├── models/
-│   │   └── dbt_project.yml
-│   └── pipeline_ingestao.py
-├── data/
-├── Dockerfile
-├── docker-compose.yaml
-└── README.md
-</pre>
-
-</div>
-
-
-## 🚀 Como Executar
-Pré-requisitos: Docker e Docker Compose instalados.
-1. Clone o repositório:
-
-```git clone https://github.com/ricardoribs/boticario_data_ops.git
-cd boticario_data_ops
+|-- dags/pipeline_ingestao.py
+|-- dags/transformacao_dbt/
+|   |-- dbt_project.yml
+|   |-- profiles.yml
+|   `-- models/vendas_analiticas.sql
+|-- docker-compose.yaml
+|-- Dockerfile
+|-- requirements.txt
+|-- airflow_graph.png.PNG
+|-- resultado_final.png.PNG
+`-- README.md
 ```
 
+## Run Locally
 
-2. Suba o ambiente:
+### Requirements
 
-```docker-compose up -d --build```
+- Git
+- Docker Engine with the Docker Compose plugin, or Docker Desktop with Compose enabled
+- Local ports `5432`, `8080`, `9000`, and `9001` available
 
+Clone the repository and start the services:
 
-3. Acesse as interfaces:
+```bash
+git clone https://github.com/ricardoribs/boticario_data_ops.git
+cd boticario_data_ops
+docker compose up --build -d
+```
 
-Airflow
-🔗 http://localhost:8080
+### Service Access
 
-👤 User: airflow
-🔑 Pass: airflow
+| Service | URL | Local demonstration credentials |
+| --- | --- | --- |
+| Airflow | [http://localhost:8080](http://localhost:8080) | `airflow` / `airflow` |
+| MinIO Console | [http://localhost:9001](http://localhost:9001) | `minioadmin` / `minioadmin` |
+| MinIO API | `http://localhost:9000` | Used by the pipeline |
+| PostgreSQL | `localhost:5432` | Database `airflow`, user `airflow`, password `airflow` |
 
-MinIO
-🔗 http://localhost:9001
+### Configure the Airflow PostgreSQL Connection
 
-👤 User: minioadmin
-🔑 Pass: minioadmin
+The DAG uses the Airflow connection ID `airflow_db`. The Compose file does not define this connection. In the Airflow UI, open **Admin > Connections** and add:
 
-4. Execute: Ative a DAG 03_pipeline_boticario_final e acompanhe o fluxo ficar verde!
+| Field | Value |
+| --- | --- |
+| Connection Id | `airflow_db` |
+| Connection Type | `Postgres` |
+| Host | `postgres` |
+| Database | `airflow` |
+| Username | `airflow` |
+| Password | `airflow` |
+| Port | `5432` |
 
-🔮 Próximos Passos (Melhorias)
- • [ ] Implementar Great Expectations para validação de qualidade de dados na ingestão.
+### Run the DAG
 
- • [ ] Configurar CI/CD com GitHub Actions.
+In the Airflow UI, unpause `03_pipeline_boticario_final` and select **Trigger DAG**. After the run succeeds, query the analytical table with:
 
- • [ ] Migrar o Data Lake para AWS S3 real (Free Tier).
+```bash
+docker compose exec postgres psql -U airflow -d airflow -c "SELECT classe_pedido, teve_problema, COUNT(*) FROM vendas_analiticas GROUP BY classe_pedido, teve_problema ORDER BY classe_pedido, teve_problema;"
+```
+
+The DAG replaces the MinIO object and the PostgreSQL tables on each run.
+
+### Stop the Services
+
+Stop the containers and retain their named volumes:
+
+```bash
+docker compose down
+```
+
+To also delete the local PostgreSQL and MinIO volumes and their stored data:
+
+```bash
+docker compose down -v
+```
+
+## Demonstration Screenshots
+
+### Airflow Pipeline
+
+![Airflow pipeline graph](airflow_graph.png.PNG)
+
+### Analytical Result
+
+![Sample analytical result](resultado_final.png.PNG)
+
+## Scope and Operational Notes
+
+- The order data is a small, fixed sample generated in code. No live business or customer data source is integrated.
+- MinIO, PostgreSQL, Airflow, and dbt run in a local Docker Compose environment; no cloud deployment is configured.
+- The Compose setup uses default demonstration credentials and exposes service ports on the host. Do not use these credentials with sensitive data or expose the services to an untrusted network.
+- The Airflow metadata database and pipeline tables share the same PostgreSQL service and database in this demonstration.
+- The repository does not include automated tests or a GitHub Actions CI/CD workflow.
